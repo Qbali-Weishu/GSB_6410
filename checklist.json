@@ -1,0 +1,32 @@
+[
+  {
+    "keyword": "--os-type",
+    "desc": "操作系统类型，支持：centos7, centos8, ubuntu18, ubuntu20, debian10",
+    "default": "centos7",
+    "must": false
+  },
+  {
+    "keyword": "--rules-dir",
+    "desc": "规则脚本目录路径，包含各类检查脚本",
+    "default": "./rules",
+    "must": false
+  },
+  {
+    "keyword": "--strictness",
+    "desc": "严格程度：low(宽松)、medium(中等)、high(严格)",
+    "default": "medium",
+    "must": false
+  },
+  {
+    "keyword": "--output",
+    "desc": "输出报告路径，支持 .json 和 .html 格式",
+    "default": "./report.html",
+    "must": false
+  },
+  {
+    "keyword": "--targets",
+    "desc": "指定检查类别，用逗号分隔，支持：password, account, ssh, file, firewall",
+    "default": "password,account,ssh,file,firewall",
+    "must": false
+  }
+]
