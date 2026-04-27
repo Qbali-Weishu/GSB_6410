@@ -12,6 +12,39 @@ from datetime import datetime
 from pathlib import Path
 
 
+REQUIRED_SCRIPTS = {
+    "password": [
+        "password_min_length.sh",
+        "password_max_age.sh",
+        "password_complexity.sh",
+        "password_history.sh"
+    ],
+    "account": [
+        "account_lockout_threshold.sh",
+        "account_lockout_duration.sh",
+        "account_unlock_time.sh"
+    ],
+    "ssh": [
+        "ssh_root_login.sh",
+        "ssh_password_auth.sh",
+        "ssh_x11_forwarding.sh",
+        "ssh_idle_timeout.sh",
+        "ssh_allow_users.sh"
+    ],
+    "file": [
+        "file_permission_passwd.sh",
+        "file_permission_shadow.sh",
+        "file_permission_group.sh",
+        "file_permission_gshadow.sh",
+        "file_permission_ssh_config.sh"
+    ],
+    "firewall": [
+        "firewall_status.sh",
+        "firewall_default_policy.sh"
+    ]
+}
+
+
 class SecurityChecker:
     def __init__(self, args):
         self.args = args
@@ -28,7 +61,8 @@ class SecurityChecker:
                 "total": 0,
                 "passed": 0,
                 "failed": 0,
-                "error": 0
+                "error": 0,
+                "missing": 0
             },
             "checks": []
         }
@@ -38,21 +72,65 @@ class SecurityChecker:
         with open(checklist_path, 'r', encoding='utf-8') as f:
             return json.load(f)
 
+    def validate_rules(self):
+        """校验每个类别下脚本是否齐全"""
+        print("校验检查脚本完整性...")
+        missing_scripts = []
+        
+        for target in self.targets:
+            if target not in REQUIRED_SCRIPTS:
+                print(f"  警告: 未知的检查类别 '{target}'")
+                continue
+            
+            required = REQUIRED_SCRIPTS[target]
+            for script in required:
+                script_path = self.rules_dir / script
+                if not script_path.exists():
+                    missing_scripts.append(f"{target}/{script}")
+                else:
+                    if not os.access(script_path, os.X_OK):
+                        print(f"  为 {script} 添加执行权限...")
+                        os.chmod(script_path, 0o755)
+        
+        if missing_scripts:
+            print("-" * 60)
+            print("错误: 以下检查脚本缺失:")
+            for script in missing_scripts:
+                print(f"  - {script}")
+            print("-" * 60)
+            self.results["summary"]["missing"] = len(missing_scripts)
+            return False
+        
+        print("  ✓ 所有检查脚本完整")
+        return True
+
     def get_rule_files(self):
         rule_files = []
         
         for target in self.targets:
-            pattern = f"{target}_*.sh"
-            files = list(self.rules_dir.glob(pattern))
+            if target not in REQUIRED_SCRIPTS:
+                continue
             
-            os_specific_pattern = f"{target}_{self.os_type}*.sh"
-            os_files = list(self.rules_dir.glob(os_specific_pattern))
-            
-            all_files = set(files) - set(os_files)
-            all_files.update(os_files)
-            rule_files.extend(sorted(all_files))
+            for script in REQUIRED_SCRIPTS[target]:
+                script_path = self.rules_dir / script
+                if script_path.exists():
+                    rule_files.append(script_path)
         
         return rule_files
+
+    def parse_script_output(self, output):
+        """解析脚本输出，提取actual_value和expected_value"""
+        actual_value = ""
+        expected_value = ""
+        
+        for line in output.split('\n'):
+            line = line.strip()
+            if line.startswith("actual_value="):
+                actual_value = line[len("actual_value="):]
+            elif line.startswith("expected_value="):
+                expected_value = line[len("expected_value="):]
+        
+        return actual_value, expected_value
 
     def execute_rule(self, rule_file):
         rule_name = rule_file.stem
@@ -62,7 +140,7 @@ class SecurityChecker:
             env['STRICTNESS'] = self.strictness
             
             result = subprocess.run(
-                [str(rule_file)],
+                ["bash", str(rule_file)],
                 capture_output=True,
                 text=True,
                 env=env,
@@ -73,6 +151,14 @@ class SecurityChecker:
             error = result.stderr.strip()
             return_code = result.returncode
             
+            actual_value, expected_value = self.parse_script_output(output)
+            
+            if not actual_value:
+                actual_value = output if output else "无输出"
+            
+            if not expected_value:
+                expected_value = self._get_expected_value(rule_name)
+            
             check_result = {
                 "id": rule_name,
                 "name": self._get_rule_name(rule_name),
@@ -80,8 +166,8 @@ class SecurityChecker:
                 "category": self._get_category(rule_name),
                 "status": "passed" if return_code == 0 else "failed",
                 "return_code": return_code,
-                "actual_value": output if output else "无输出",
-                "expected_value": self._get_expected_value(rule_name),
+                "actual_value": actual_value,
+                "expected_value": expected_value,
                 "error": error if error else None
             }
             
@@ -120,7 +206,7 @@ class SecurityChecker:
             "password_max_age": "密码最大有效期",
             "account_lockout_threshold": "账户锁定阈值",
             "account_lockout_duration": "账户锁定时长",
-            "account_unlock_time": "账户解锁时间",
+            "account_unlock_time": "账户解锁策略",
             "ssh_root_login": "SSH根用户登录",
             "ssh_password_auth": "SSH密码认证",
             "ssh_x11_forwarding": "SSH X11转发",
@@ -145,7 +231,7 @@ class SecurityChecker:
             "password_max_age": "检查密码最大有效期是否设置",
             "account_lockout_threshold": "检查账户登录失败锁定阈值",
             "account_lockout_duration": "检查账户锁定后持续时间",
-            "account_unlock_time": "检查账户自动解锁时间",
+            "account_unlock_time": "检查账户自动解锁策略",
             "ssh_root_login": "检查是否禁止root用户直接SSH登录",
             "ssh_password_auth": "检查是否启用密码认证",
             "ssh_x11_forwarding": "检查是否禁用X11转发",
@@ -178,24 +264,33 @@ class SecurityChecker:
     def _get_expected_value(self, rule_name):
         strict_values = {
             "low": {
-                "password_min_length": ">= 6",
-                "password_max_age": "<= 180",
-                "account_lockout_threshold": "<= 10",
-                "ssh_root_login": "prohibit-password 或 no",
+                "password_min_length": "minlen >= 6",
+                "password_max_age": "PASS_MAX_DAYS <= 180",
+                "password_complexity": "low严格度不检查复杂度",
+                "password_history": "remember >= 5",
+                "account_lockout_threshold": "deny <= 10",
+                "account_lockout_duration": "unlock_time <= 900秒",
+                "ssh_root_login": "PermitRootLogin = no 或 prohibit-password",
                 "file_permission_shadow": "<= 400"
             },
             "medium": {
-                "password_min_length": ">= 8",
-                "password_max_age": "<= 90",
-                "account_lockout_threshold": "<= 5",
-                "ssh_root_login": "no",
+                "password_min_length": "minlen >= 8",
+                "password_max_age": "PASS_MAX_DAYS <= 90",
+                "password_complexity": "已启用密码复杂度 (minclass >= 2)",
+                "password_history": "remember >= 10",
+                "account_lockout_threshold": "deny <= 5",
+                "account_lockout_duration": "unlock_time <= 600秒",
+                "ssh_root_login": "PermitRootLogin = no",
                 "file_permission_shadow": "000"
             },
             "high": {
-                "password_min_length": ">= 12",
-                "password_max_age": "<= 30",
-                "account_lockout_threshold": "<= 3",
-                "ssh_root_login": "no",
+                "password_min_length": "minlen >= 12",
+                "password_max_age": "PASS_MAX_DAYS <= 30",
+                "password_complexity": "已启用密码复杂度 (minclass >= 3)",
+                "password_history": "remember >= 24",
+                "account_lockout_threshold": "deny <= 3",
+                "account_lockout_duration": "unlock_time <= 300秒",
+                "ssh_root_login": "PermitRootLogin = no",
                 "file_permission_shadow": "000"
             }
         }
@@ -210,6 +305,10 @@ class SecurityChecker:
         print(f"规则目录: {self.rules_dir}")
         print("-" * 60)
         
+        if not self.validate_rules():
+            print("错误: 检查脚本不完整，无法继续执行")
+            sys.exit(1)
+        
         rule_files = self.get_rule_files()
         
         if not rule_files:
@@ -217,6 +316,7 @@ class SecurityChecker:
             sys.exit(1)
         
         print(f"找到 {len(rule_files)} 个检查规则")
+        print("-" * 60)
         
         for rule_file in rule_files:
             print(f"执行: {rule_file.name}...", end=" ", flush=True)

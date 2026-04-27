@@ -7,17 +7,21 @@ SSH_CONFIG="/etc/ssh/sshd_config"
 X11_FORWARDING=""
 
 if [ -f "$SSH_CONFIG" ]; then
-    X11_FORWARDING=$(grep -i "^[[:space:]]*X11Forwarding" "$SSH_CONFIG" 2>/dev/null | awk '{print $2}' | tail -1)
+    CONFIG_LINE=$(grep -i "^[[:space:]]*X11Forwarding" "$SSH_CONFIG" 2>/dev/null | tail -1)
+    if [ -n "$CONFIG_LINE" ]; then
+        X11_FORWARDING=$(echo "$CONFIG_LINE" | awk '{print $2}')
+    fi
 fi
 
 if [ -z "$X11_FORWARDING" ]; then
-    echo "SSH X11转发: 未配置 (默认禁用)"
     X11_FORWARDING="no"
+    echo "actual_value=SSH X11转发: 未配置 (默认禁用) (配置: ${SSH_CONFIG})"
 else
-    echo "SSH X11转发: ${X11_FORWARDING}"
+    echo "actual_value=SSH X11转发: ${X11_FORWARDING} (配置: ${SSH_CONFIG})"
 fi
 
-# 安全配置应为no（禁用X11转发）
+echo "expected_value=X11Forwarding = no"
+
 if [ "$X11_FORWARDING" = "no" ]; then
     exit 0
 else

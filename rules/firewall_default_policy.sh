@@ -5,24 +5,20 @@
 SECURE_POLICY=0
 POLICY_INFO=""
 
-# 检查firewalld默认策略
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-    # 获取默认区域
     DEFAULT_ZONE=$(firewall-cmd --get-default-zone 2>/dev/null)
-    # 检查默认区域的目标
     ZONE_TARGET=$(firewall-cmd --zone="$DEFAULT_ZONE" --list-all 2>/dev/null | grep "target:" | awk '{print $2}')
     
     if [ "$ZONE_TARGET" = "DROP" ] || [ "$ZONE_TARGET" = "REJECT" ]; then
         SECURE_POLICY=1
         POLICY_INFO="firewalld zone=${DEFAULT_ZONE} target=${ZONE_TARGET}"
     else
-        POLICY_INFO="firewalld zone=${DEFAULT_ZONE} target=${ZONE_TARGET:-default}"
+        POLICY_INFO="firewalld zone=${DEFAULT_ZONE} target=${ZONE_TARGET:-default (ACCEPT)}"
     fi
 fi
 
-# 检查iptables默认策略
 if [ $SECURE_POLICY -eq 0 ] && command -v iptables >/dev/null 2>&1; then
-    INPUT_POLICY=$(iptables -L INPUT -n 2>/dev/null | head -1 | grep -oP 'POLICY \K[A-Z]+')
+    INPUT_POLICY=$(iptables -L INPUT -n 2>/dev/null | head -1 | sed 's/.*POLICY \([A-Z]*\).*/\1/')
     
     if [ "$INPUT_POLICY" = "DROP" ] || [ "$INPUT_POLICY" = "REJECT" ]; then
         SECURE_POLICY=1
@@ -32,7 +28,6 @@ if [ $SECURE_POLICY -eq 0 ] && command -v iptables >/dev/null 2>&1; then
     fi
 fi
 
-# 检查ufw默认策略
 if [ $SECURE_POLICY -eq 0 ] && command -v ufw >/dev/null 2>&1; then
     UFW_STATUS=$(ufw status verbose 2>/dev/null)
     if echo "$UFW_STATUS" | grep -qE "Default:.*(deny|reject).*incoming"; then
@@ -44,11 +39,13 @@ if [ $SECURE_POLICY -eq 0 ] && command -v ufw >/dev/null 2>&1; then
 fi
 
 if [ -z "$POLICY_INFO" ]; then
-    echo "防火墙默认策略: 未检测到防火墙配置"
+    echo "actual_value=防火墙默认策略: 未检测到防火墙配置"
+    echo "expected_value=默认策略为 DROP 或 REJECT"
     exit 1
 fi
 
-echo "防火墙默认策略: ${POLICY_INFO}"
+echo "actual_value=防火墙默认策略: ${POLICY_INFO}"
+echo "expected_value=默认策略为 DROP 或 REJECT"
 
 if [ $SECURE_POLICY -eq 1 ]; then
     exit 0

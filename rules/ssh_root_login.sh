@@ -7,30 +7,43 @@ SSH_CONFIG="/etc/ssh/sshd_config"
 PERMIT_ROOT_LOGIN=""
 
 if [ -f "$SSH_CONFIG" ]; then
-    # 读取配置，忽略注释行
-    PERMIT_ROOT_LOGIN=$(grep -i "^[[:space:]]*PermitRootLogin" "$SSH_CONFIG" 2>/dev/null | awk '{print $2}' | tail -1)
+    CONFIG_LINE=$(grep -i "^[[:space:]]*PermitRootLogin" "$SSH_CONFIG" 2>/dev/null | tail -1)
+    if [ -n "$CONFIG_LINE" ]; then
+        PERMIT_ROOT_LOGIN=$(echo "$CONFIG_LINE" | awk '{print $2}')
+    fi
 fi
 
 if [ -z "$PERMIT_ROOT_LOGIN" ]; then
-    echo "SSH根用户登录: 未配置 (默认允许)"
     PERMIT_ROOT_LOGIN="yes"
+    echo "actual_value=SSH根用户登录: 未配置 (默认允许) (配置: ${SSH_CONFIG})"
 else
-    echo "SSH根用户登录: ${PERMIT_ROOT_LOGIN}"
+    echo "actual_value=SSH根用户登录: ${PERMIT_ROOT_LOGIN} (配置: ${SSH_CONFIG})"
 fi
 
-# 检查是否安全
-# 安全值: no 或 prohibit-password
+case "$STRICTNESS" in
+    "low")
+        echo "expected_value=PermitRootLogin = no 或 prohibit-password"
+        ;;
+    "medium")
+        echo "expected_value=PermitRootLogin = no"
+        ;;
+    "high")
+        echo "expected_value=PermitRootLogin = no"
+        ;;
+    *)
+        echo "expected_value=PermitRootLogin = no"
+        ;;
+esac
+
 case "$PERMIT_ROOT_LOGIN" in
     "no")
         exit 0
         ;;
     "prohibit-password"|"without-password"|"forced-commands-only")
-        # 根据严格程度判断
-        if [ "$STRICTNESS" = "high" ]; then
-            # 高严格度要求完全禁止
-            exit 1
-        else
+        if [ "$STRICTNESS" = "low" ]; then
             exit 0
+        else
+            exit 1
         fi
         ;;
     *)

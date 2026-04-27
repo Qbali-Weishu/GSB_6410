@@ -7,17 +7,34 @@ SSH_CONFIG="/etc/ssh/sshd_config"
 PASSWORD_AUTH=""
 
 if [ -f "$SSH_CONFIG" ]; then
-    PASSWORD_AUTH=$(grep -i "^[[:space:]]*PasswordAuthentication" "$SSH_CONFIG" 2>/dev/null | awk '{print $2}' | tail -1)
+    CONFIG_LINE=$(grep -i "^[[:space:]]*PasswordAuthentication" "$SSH_CONFIG" 2>/dev/null | tail -1)
+    if [ -n "$CONFIG_LINE" ]; then
+        PASSWORD_AUTH=$(echo "$CONFIG_LINE" | awk '{print $2}')
+    fi
 fi
 
 if [ -z "$PASSWORD_AUTH" ]; then
-    echo "SSH密码认证: 未配置 (默认启用)"
     PASSWORD_AUTH="yes"
+    echo "actual_value=SSH密码认证: 未配置 (默认启用) (配置: ${SSH_CONFIG})"
 else
-    echo "SSH密码认证: ${PASSWORD_AUTH}"
+    echo "actual_value=SSH密码认证: ${PASSWORD_AUTH} (配置: ${SSH_CONFIG})"
 fi
 
-# 安全配置应为no（禁用密码认证）
+case "$STRICTNESS" in
+    "low")
+        echo "expected_value=PasswordAuthentication = no (推荐)"
+        ;;
+    "medium")
+        echo "expected_value=PasswordAuthentication = no"
+        ;;
+    "high")
+        echo "expected_value=PasswordAuthentication = no"
+        ;;
+    *)
+        echo "expected_value=PasswordAuthentication = no"
+        ;;
+esac
+
 if [ "$PASSWORD_AUTH" = "no" ]; then
     exit 0
 else

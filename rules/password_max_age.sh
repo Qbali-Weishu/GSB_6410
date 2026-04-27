@@ -16,19 +16,28 @@ case "$STRICTNESS" in
         ;;
 esac
 
-# 检查login.defs中的PASS_MAX_DAYS
 PASS_MAX_DAYS=99999
+FOUND_CONFIG=""
+
 if [ -f "/etc/login.defs" ]; then
-    PASS_MAX_DAYS=$(grep -i "^PASS_MAX_DAYS" /etc/login.defs 2>/dev/null | awk '{print $2}' || echo "99999")
+    CONFIG_LINE=$(grep -i "^PASS_MAX_DAYS" /etc/login.defs 2>/dev/null | tail -1)
+    if [ -n "$CONFIG_LINE" ]; then
+        PASS_MAX_DAYS=$(echo "$CONFIG_LINE" | awk '{print $2}')
+        FOUND_CONFIG="/etc/login.defs (PASS_MAX_DAYS)"
+    fi
 fi
 
-# 检查是否使用了默认值(99999表示永不过期)
 if [ "$PASS_MAX_DAYS" -eq 99999 ]; then
-    echo "密码最大有效期: 永不过期 (99999天)"
+    echo "actual_value=密码最大有效期: ${PASS_MAX_DAYS}天 (永不过期) (配置: ${FOUND_CONFIG:-默认})"
+else
+    echo "actual_value=密码最大有效期: ${PASS_MAX_DAYS}天 (配置: ${FOUND_CONFIG})"
+fi
+
+echo "expected_value=PASS_MAX_DAYS <= ${EXPECTED_MAX}天"
+
+if [ "$PASS_MAX_DAYS" -eq 99999 ]; then
     exit 1
 fi
-
-echo "密码最大有效期: ${PASS_MAX_DAYS}天"
 
 if [ "$PASS_MAX_DAYS" -le "$EXPECTED_MAX" ]; then
     exit 0

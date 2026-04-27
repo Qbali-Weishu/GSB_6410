@@ -5,27 +5,26 @@
 FILE="/etc/shadow"
 
 if [ ! -f "$FILE" ]; then
-    echo "/etc/shadow文件: 不存在"
+    echo "actual_value=/etc/shadow文件: 不存在"
+    echo "expected_value=文件存在"
     exit 1
 fi
 
 PERMISSION=$(stat -c "%a" "$FILE" 2>/dev/null || stat -f "%Lp" "$FILE" 2>/dev/null)
 
-echo "/etc/shadow文件权限: ${PERMISSION}"
-
-# 根据严格程度检查
-# low: <= 400
-# medium/high: 000
 case "$STRICTNESS" in
     "low")
-        if [ "$PERMISSION" -le 400 ]; then
+        echo "actual_value=/etc/shadow文件权限: ${PERMISSION}"
+        echo "expected_value=权限 <= 400"
+        if [ "$PERMISSION" -le 400 ] 2>/dev/null; then
             exit 0
         else
             exit 1
         fi
         ;;
-    *)
-        # medium 和 high 要求 000
+    "medium"|"high"|*)
+        echo "actual_value=/etc/shadow文件权限: ${PERMISSION}"
+        echo "expected_value=权限 = 000 或 400"
         if [ "$PERMISSION" = "000" ] || [ "$PERMISSION" = "0" ] || [ "$PERMISSION" = "400" ]; then
             exit 0
         else

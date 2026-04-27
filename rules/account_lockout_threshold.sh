@@ -29,49 +29,49 @@ FOUND_CONFIG=""
 
 for PAM_FILE in "${PAM_FILES[@]}"; do
     if [ -f "$PAM_FILE" ]; then
-        # 检查pam_faillock配置
         if grep -q "pam_faillock.so" "$PAM_FILE" 2>/dev/null; then
-            THRESHOLD=$(grep "pam_faillock.so" "$PAM_FILE" | grep -oP 'deny=\K\d+' 2>/dev/null || echo "0")
-            if [ "$THRESHOLD" -gt 0 ]; then
-                LOCKOUT_THRESHOLD=$THRESHOLD
-                FOUND_CONFIG="$PAM_FILE (pam_faillock)"
-                break
+            CONFIG_LINE=$(grep "pam_faillock.so" "$PAM_FILE" | grep "deny=" 2>/dev/null | tail -1)
+            if [ -n "$CONFIG_LINE" ]; then
+                LOCKOUT_THRESHOLD=$(echo "$CONFIG_LINE" | sed 's/.*deny=\([0-9]*\).*/\1/')
             fi
-        # 检查pam_tally2配置
+            FOUND_CONFIG="$PAM_FILE (pam_faillock)"
+            break
         elif grep -q "pam_tally2.so" "$PAM_FILE" 2>/dev/null; then
-            THRESHOLD=$(grep "pam_tally2.so" "$PAM_FILE" | grep -oP 'deny=\K\d+' 2>/dev/null || echo "0")
-            if [ "$THRESHOLD" -gt 0 ]; then
-                LOCKOUT_THRESHOLD=$THRESHOLD
-                FOUND_CONFIG="$PAM_FILE (pam_tally2)"
-                break
+            CONFIG_LINE=$(grep "pam_tally2.so" "$PAM_FILE" | grep "deny=" 2>/dev/null | tail -1)
+            if [ -n "$CONFIG_LINE" ]; then
+                LOCKOUT_THRESHOLD=$(echo "$CONFIG_LINE" | sed 's/.*deny=\([0-9]*\).*/\1/')
             fi
-        # 检查pam_tally配置 (旧版本)
+            FOUND_CONFIG="$PAM_FILE (pam_tally2)"
+            break
         elif grep -q "pam_tally.so" "$PAM_FILE" 2>/dev/null; then
-            THRESHOLD=$(grep "pam_tally.so" "$PAM_FILE" | grep -oP 'deny=\K\d+' 2>/dev/null || echo "0")
-            if [ "$THRESHOLD" -gt 0 ]; then
-                LOCKOUT_THRESHOLD=$THRESHOLD
-                FOUND_CONFIG="$PAM_FILE (pam_tally)"
-                break
+            CONFIG_LINE=$(grep "pam_tally.so" "$PAM_FILE" | grep "deny=" 2>/dev/null | tail -1)
+            if [ -n "$CONFIG_LINE" ]; then
+                LOCKOUT_THRESHOLD=$(echo "$CONFIG_LINE" | sed 's/.*deny=\([0-9]*\).*/\1/')
             fi
+            FOUND_CONFIG="$PAM_FILE (pam_tally)"
+            break
         fi
     fi
 done
 
-# 检查/etc/security/faillock.conf
-if [ "$LOCKOUT_THRESHOLD" -eq 0 ] && [ -f "/etc/security/faillock.conf" ]; then
-    THRESHOLD=$(grep -i "^deny" /etc/security/faillock.conf 2>/dev/null | grep -oP '=\s*\K\d+' || echo "0")
-    if [ "$THRESHOLD" -gt 0 ]; then
-        LOCKOUT_THRESHOLD=$THRESHOLD
-        FOUND_CONFIG="/etc/security/faillock.conf"
+if [ -z "$LOCKOUT_THRESHOLD" ] || [ "$LOCKOUT_THRESHOLD" -eq 0 ]; then
+    if [ -f "/etc/security/faillock.conf" ]; then
+        CONFIG_LINE=$(grep -i "^deny" /etc/security/faillock.conf 2>/dev/null | tail -1)
+        if [ -n "$CONFIG_LINE" ]; then
+            LOCKOUT_THRESHOLD=$(echo "$CONFIG_LINE" | sed 's/.*deny[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/')
+            FOUND_CONFIG="/etc/security/faillock.conf"
+        fi
     fi
 fi
 
-if [ "$LOCKOUT_THRESHOLD" -gt 0 ]; then
-    echo "账户锁定阈值: ${LOCKOUT_THRESHOLD}次 (配置: ${FOUND_CONFIG})"
-else
-    echo "账户锁定阈值: 未配置 (不锁定)"
+if [ -z "$LOCKOUT_THRESHOLD" ] || [ "$LOCKOUT_THRESHOLD" -eq 0 ]; then
     LOCKOUT_THRESHOLD=999
+    echo "actual_value=账户锁定阈值: 未配置 (不锁定) (配置: 无)"
+else
+    echo "actual_value=账户锁定阈值: ${LOCKOUT_THRESHOLD}次 (配置: ${FOUND_CONFIG})"
 fi
+
+echo "expected_value=deny <= ${EXPECTED_THRESHOLD}次"
 
 if [ "$LOCKOUT_THRESHOLD" -le "$EXPECTED_THRESHOLD" ]; then
     exit 0
