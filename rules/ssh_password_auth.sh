@@ -2,12 +2,12 @@
 # SSH密码认证检查
 # 检查是否启用密码认证（等保通常要求禁用，使用密钥认证）
 
-SSH_CONFIG="/etc/ssh/sshd_config"
+SSH_CONFIG_FILE="${SSH_CONFIG:-/etc/ssh/sshd_config}"
 
 PASSWORD_AUTH=""
 
-if [ -f "$SSH_CONFIG" ]; then
-    CONFIG_LINE=$(grep -i "^[[:space:]]*PasswordAuthentication" "$SSH_CONFIG" 2>/dev/null | tail -1)
+if [ -f "$SSH_CONFIG_FILE" ]; then
+    CONFIG_LINE=$(grep -i "^[[:space:]]*PasswordAuthentication" "$SSH_CONFIG_FILE" 2>/dev/null | tail -1)
     if [ -n "$CONFIG_LINE" ]; then
         PASSWORD_AUTH=$(echo "$CONFIG_LINE" | awk '{print $2}')
     fi
@@ -15,23 +15,20 @@ fi
 
 if [ -z "$PASSWORD_AUTH" ]; then
     PASSWORD_AUTH="yes"
-    echo "actual_value=SSH密码认证: 未配置 (默认启用) (配置: ${SSH_CONFIG})"
+    echo "actual_value=SSH密码认证: 未配置 (默认启用)"
 else
-    echo "actual_value=SSH密码认证: ${PASSWORD_AUTH} (配置: ${SSH_CONFIG})"
+    echo "actual_value=SSH密码认证: ${PASSWORD_AUTH} (配置: ${SSH_CONFIG_FILE})"
 fi
 
 case "$STRICTNESS" in
     "low")
-        echo "expected_value=PasswordAuthentication = no (推荐)"
+        echo "expected_value=PasswordAuthentication = no (推荐, low严格度)"
         ;;
     "medium")
         echo "expected_value=PasswordAuthentication = no"
         ;;
     "high")
-        echo "expected_value=PasswordAuthentication = no"
-        ;;
-    *)
-        echo "expected_value=PasswordAuthentication = no"
+        echo "expected_value=PasswordAuthentication = no (high严格度)"
         ;;
 esac
 

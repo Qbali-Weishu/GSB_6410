@@ -26,28 +26,41 @@ PAM_FILES=(
 MIN_LENGTH=0
 FOUND_CONFIG=""
 
+extract_param() {
+    local line="$1"
+    local param="$2"
+    local value=$(echo "$line" | sed -n "s/.*[[:space:]]\{1,\}${param}[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p")
+    if [ -z "$value" ]; then
+        value=$(echo "$line" | sed -n "s/.*${param}=\([0-9]*\).*/\1/p")
+    fi
+    if [ -z "$value" ]; then
+        value=$(echo "$line" | grep -oE "${param}=[0-9]+" | sed "s/${param}=//")
+    fi
+    echo "$value"
+}
+
 for PAM_FILE in "${PAM_FILES[@]}"; do
     if [ -f "$PAM_FILE" ]; then
         if grep -q "pam_pwquality.so" "$PAM_FILE" 2>/dev/null; then
-            CONFIG_LINE=$(grep "pam_pwquality.so" "$PAM_FILE" | grep "minlen=" 2>/dev/null | tail -1)
-            if [ -n "$CONFIG_LINE" ]; then
-                MIN_LENGTH=$(echo "$CONFIG_LINE" | sed 's/.*minlen=\([0-9]*\).*/\1/')
-            fi
+            CONFIG_LINE=$(grep "pam_pwquality.so" "$PAM_FILE" | tail -1)
+            MIN_LENGTH=$(extract_param "$CONFIG_LINE" "minlen")
             FOUND_CONFIG="$PAM_FILE (pam_pwquality)"
-            break
-        elif grep -q "pam_cracklib.so" "$PAM_FILE" 2>/dev/null; then
-            CONFIG_LINE=$(grep "pam_cracklib.so" "$PAM_FILE" | grep "minlen=" 2>/dev/null | tail -1)
-            if [ -n "$CONFIG_LINE" ]; then
-                MIN_LENGTH=$(echo "$CONFIG_LINE" | sed 's/.*minlen=\([0-9]*\).*/\1/')
+            if [ -n "$MIN_LENGTH" ] && [ "$MIN_LENGTH" -gt 0 ]; then
+                break
             fi
+        elif grep -q "pam_cracklib.so" "$PAM_FILE" 2>/dev/null; then
+            CONFIG_LINE=$(grep "pam_cracklib.so" "$PAM_FILE" | tail -1)
+            MIN_LENGTH=$(extract_param "$CONFIG_LINE" "minlen")
             FOUND_CONFIG="$PAM_FILE (pam_cracklib)"
-            break
+            if [ -n "$MIN_LENGTH" ] && [ "$MIN_LENGTH" -gt 0 ]; then
+                break
+            fi
         fi
     fi
 done
 
-if [ "$MIN_LENGTH" -eq 0 ] && [ -f "/etc/login.defs" ]; then
-    CONFIG_LINE=$(grep -i "^PASS_MIN_LEN" /etc/login.defs 2>/dev/null | tail -1)
+if [ -z "$MIN_LENGTH" ] || [ "$MIN_LENGTH" -eq 0 ] && [ -f "/etc/login.defs" ]; then
+    CONFIG_LINE=$(grep -i "^[[:space:]]*PASS_MIN_LEN" /etc/login.defs 2>/dev/null | tail -1)
     if [ -n "$CONFIG_LINE" ]; then
         MIN_LENGTH=$(echo "$CONFIG_LINE" | awk '{print $2}')
         FOUND_CONFIG="/etc/login.defs (PASS_MIN_LEN)"

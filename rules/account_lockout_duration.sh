@@ -17,51 +17,90 @@ case "$STRICTNESS" in
         ;;
 esac
 
-PAM_FILES=(
-    "/etc/pam.d/system-auth"
-    "/etc/pam.d/common-auth"
-    "/etc/pam.d/passwd"
-    "/etc/pam.d/sshd"
-)
+if [ -n "$PAM_FILES" ]; then
+    IFS=':' read -r -a PAM_FILES_ARRAY <<< "$PAM_FILES"
+else
+    PAM_FILES_ARRAY=(
+        "/etc/pam.d/system-auth"
+        "/etc/pam.d/common-auth"
+        "/etc/pam.d/passwd"
+        "/etc/pam.d/sshd"
+    )
+fi
 
 LOCKOUT_DURATION=0
 FOUND_CONFIG=""
 
-for PAM_FILE in "${PAM_FILES[@]}"; do
+extract_param() {
+    local line="$1"
+    local param="$2"
+    local value=$(echo "$line" | sed -n "s/.*[[:space:]]\{1,\}${param}[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p")
+    if [ -z "$value" ]; then
+        value=$(echo "$line" | sed -n "s/.*${param}=\([0-9]*\).*/\1/p")
+    fi
+    if [ -z "$value" ]; then
+        value=$(echo "$line" | grep -oE "${param}=[0-9]+" | sed "s/${param}=//")
+    fi
+    echo "$value"
+}
+
+for PAM_FILE in "${PAM_FILES_ARRAY[@]}"; do
     if [ -f "$PAM_FILE" ]; then
         if grep -q "pam_faillock.so" "$PAM_FILE" 2>/dev/null; then
-            DURATION_LINE=$(grep "pam_faillock.so" "$PAM_FILE" | grep "unlock_time=" 2>/dev/null | tail -1)
-            if [ -n "$DURATION_LINE" ]; then
-                LOCKOUT_DURATION=$(echo "$DURATION_LINE" | sed 's/.*unlock_time=\([0-9]*\).*/\1/' 2>/dev/null)
+            CONFIG_LINE=$(grep "pam_faillock.so" "$PAM_FILE" | grep "unlock_time=" 2>/dev/null | tail -1)
+            if [ -z "$CONFIG_LINE" ]; then
+                CONFIG_LINE=$(grep "pam_faillock.so" "$PAM_FILE" | tail -1)
             fi
-            if [ -z "$LOCKOUT_DURATION" ] || [ "$LOCKOUT_DURATION" -eq 0 ]; then
-                LOCKOUT_DURATION=604800
-            fi
+            LOCKOUT_DURATION=$(extract_param "$CONFIG_LINE" "unlock_time")
             FOUND_CONFIG="$PAM_FILE (pam_faillock)"
-            break
-        elif grep -q "pam_tally2.so" "$PAM_FILE" 2>/dev/null; then
-            DURATION_LINE=$(grep "pam_tally2.so" "$PAM_FILE" | grep "unlock_time=" 2>/dev/null | tail -1)
-            if [ -n "$DURATION_LINE" ]; then
-                LOCKOUT_DURATION=$(echo "$DURATION_LINE" | sed 's/.*unlock_time=\([0-9]*\).*/\1/' 2>/dev/null)
+            if [ -n "$LOCKOUT_DURATION" ] && [ "$LOCKOUT_DURATION" -gt 0 ]; then
+                break
             fi
+        elif grep -q "pam_tally2.so" "$PAM_FILE" 2>/dev/null; then
+            CONFIG_LINE=$(grep "pam_tally2.so" "$PAM_FILE" | grep "unlock_time=" 2>/dev/null | tail -1)
+            if [ -z "$CONFIG_LINE" ]; then
+                CONFIG_LINE=$(grep "pam_tally2.so" "$PAM_FILE" | tail -1)
+            fi
+            LOCKOUT_DURATION=$(extract_param "$CONFIG_LINE" "unlock_time")
             FOUND_CONFIG="$PAM_FILE (pam_tally2)"
-            break
+            if [ -n "$LOCKOUT_DURATION" ] && [ "$LOCKOUT_DURATION" -gt 0 ]; then
+                break
+            fi
         fi
     fi
 done
 
 if [ -z "$LOCKOUT_DURATION" ] || [ "$LOCKOUT_DURATION" -eq 0 ]; then
-    LOCKOUT_DURATION=999999
-    echo "actual_value=账户锁定时长: 未配置或永久锁定"
-    echo "expected_value=unlock_time <= ${EXPECTED_DURATION}秒"
-    exit 1
+    if [ -f "/etc/security/faillock.conf" ]; then
+        CONFIG_LINE=$(grep -i "^[[:space:]]*unlock_time" /etc/security/faillock.conf 2>/dev/null | tail -1)
+        if [ -n "$CONFIG_LINE" ]; then
+            LOCKOUT_DURATION=$(extract_param "$CONFIG_LINE" "unlock_time")
+            FOUND_CONFIG="/etc/security/faillock.conf"
+        fi
+    fi
 fi
 
-DURATION_MIN=$(expr $LOCKOUT_DURATION / 60 2>/dev/null || echo "$LOCKOUT_DURATION")
+if [ -z "$LOCKOUT_DURATION" ] || [ "$LOCKOUT_DURATION" -eq 0 ]; then
+    LOCKOUT_DURATION=999999
+    echo "actual_value=账户锁定时长: 未配置或永久锁定"
+else
+    DURATION_MIN=$(expr $LOCKOUT_DURATION / 60 2>/dev/null || echo "$LOCKOUT_DURATION")
+    echo "actual_value=账户锁定时长: ${LOCKOUT_DURATION}秒 (${DURATION_MIN}分钟) (配置: ${FOUND_CONFIG})"
+fi
+
 EXPECTED_MIN=$(expr $EXPECTED_DURATION / 60 2>/dev/null || echo "$EXPECTED_DURATION")
 
-echo "actual_value=账户锁定时长: ${LOCKOUT_DURATION}秒 (${DURATION_MIN}分钟) (配置: ${FOUND_CONFIG})"
-echo "expected_value=unlock_time <= ${EXPECTED_DURATION}秒 (${EXPECTED_MIN}分钟)"
+case "$STRICTNESS" in
+    "low")
+        echo "expected_value=unlock_time <= ${EXPECTED_DURATION}秒 (${EXPECTED_MIN}分钟, low严格度)"
+        ;;
+    "medium")
+        echo "expected_value=unlock_time <= ${EXPECTED_DURATION}秒 (${EXPECTED_MIN}分钟)"
+        ;;
+    "high")
+        echo "expected_value=unlock_time <= ${EXPECTED_DURATION}秒 (${EXPECTED_MIN}分钟, high严格度)"
+        ;;
+esac
 
 if [ "$LOCKOUT_DURATION" -le "$EXPECTED_DURATION" ]; then
     exit 0

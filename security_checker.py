@@ -40,8 +40,48 @@ REQUIRED_SCRIPTS = {
     ],
     "firewall": [
         "firewall_status.sh",
-        "firewall_default_policy.sh"
+        "firewall_default_policy.sh",
+        "firewall_open_ports.sh"
     ]
+}
+
+
+OS_SPECIFIC_CONFIGS = {
+    "centos7": {
+        "pam_files": ["/etc/pam.d/system-auth"],
+        "ssh_config": "/etc/ssh/sshd_config",
+        "login_defs": "/etc/login.defs",
+        "firewall_service": "firewalld",
+        "package_manager": "yum"
+    },
+    "centos8": {
+        "pam_files": ["/etc/pam.d/system-auth"],
+        "ssh_config": "/etc/ssh/sshd_config",
+        "login_defs": "/etc/login.defs",
+        "firewall_service": "firewalld",
+        "package_manager": "dnf"
+    },
+    "ubuntu18": {
+        "pam_files": ["/etc/pam.d/common-auth", "/etc/pam.d/common-password"],
+        "ssh_config": "/etc/ssh/sshd_config",
+        "login_defs": "/etc/login.defs",
+        "firewall_service": "ufw",
+        "package_manager": "apt"
+    },
+    "ubuntu20": {
+        "pam_files": ["/etc/pam.d/common-auth", "/etc/pam.d/common-password"],
+        "ssh_config": "/etc/ssh/sshd_config",
+        "login_defs": "/etc/login.defs",
+        "firewall_service": "ufw",
+        "package_manager": "apt"
+    },
+    "debian10": {
+        "pam_files": ["/etc/pam.d/common-auth", "/etc/pam.d/common-password"],
+        "ssh_config": "/etc/ssh/sshd_config",
+        "login_defs": "/etc/login.defs",
+        "firewall_service": "ufw",
+        "package_manager": "apt"
+    }
 }
 
 
@@ -53,10 +93,13 @@ class SecurityChecker:
         self.strictness = args.strictness
         self.output = Path(args.output)
         self.targets = args.targets.split(',')
+        self.os_config = OS_SPECIFIC_CONFIGS.get(self.os_type, OS_SPECIFIC_CONFIGS["centos7"])
+        self.missing_scripts_list = []
         self.results = {
             "scan_time": datetime.now().isoformat(),
             "os_type": self.os_type,
             "strictness": self.strictness,
+            "os_config": self.os_config,
             "summary": {
                 "total": 0,
                 "passed": 0,
@@ -64,6 +107,7 @@ class SecurityChecker:
                 "error": 0,
                 "missing": 0
             },
+            "missing_scripts": [],
             "checks": []
         }
 
@@ -75,6 +119,9 @@ class SecurityChecker:
     def validate_rules(self):
         """校验每个类别下脚本是否齐全"""
         print("校验检查脚本完整性...")
+        print(f"  操作系统类型: {self.os_type}")
+        print(f"  使用配置: PAM={self.os_config['pam_files']}, SSH={self.os_config['ssh_config']}")
+        
         missing_scripts = []
         
         for target in self.targets:
@@ -91,6 +138,9 @@ class SecurityChecker:
                     if not os.access(script_path, os.X_OK):
                         print(f"  为 {script} 添加执行权限...")
                         os.chmod(script_path, 0o755)
+        
+        self.missing_scripts_list = missing_scripts
+        self.results["missing_scripts"] = missing_scripts
         
         if missing_scripts:
             print("-" * 60)
@@ -138,6 +188,9 @@ class SecurityChecker:
             env = os.environ.copy()
             env['OS_TYPE'] = self.os_type
             env['STRICTNESS'] = self.strictness
+            env['PAM_FILES'] = ':'.join(self.os_config['pam_files'])
+            env['SSH_CONFIG'] = self.os_config['ssh_config']
+            env['LOGIN_DEFS'] = self.os_config['login_defs']
             
             result = subprocess.run(
                 ["bash", str(rule_file)],
@@ -265,37 +318,73 @@ class SecurityChecker:
         strict_values = {
             "low": {
                 "password_min_length": "minlen >= 6",
-                "password_max_age": "PASS_MAX_DAYS <= 180",
-                "password_complexity": "low严格度不检查复杂度",
+                "password_max_age": "PASS_MAX_DAYS <= 180天",
+                "password_complexity": "low严格度不强制要求复杂度",
                 "password_history": "remember >= 5",
-                "account_lockout_threshold": "deny <= 10",
-                "account_lockout_duration": "unlock_time <= 900秒",
+                "account_lockout_threshold": "deny <= 10次",
+                "account_lockout_duration": "unlock_time <= 900秒 (15分钟)",
+                "account_unlock_time": "允许自动解锁 (low严格度)",
                 "ssh_root_login": "PermitRootLogin = no 或 prohibit-password",
-                "file_permission_shadow": "<= 400"
+                "ssh_password_auth": "PasswordAuthentication = no (推荐)",
+                "ssh_x11_forwarding": "X11Forwarding = no",
+                "ssh_allow_users": "已配置AllowUsers或AllowGroups (推荐)",
+                "ssh_idle_timeout": "总超时 <= 1800秒 (30分钟)",
+                "file_permission_passwd": "权限 = 644",
+                "file_permission_shadow": "权限 <= 400",
+                "file_permission_group": "权限 = 644",
+                "file_permission_gshadow": "权限 <= 400",
+                "file_permission_ssh_config": "权限 = 600",
+                "firewall_status": "防火墙已启用并运行",
+                "firewall_default_policy": "默认策略为 DROP 或 REJECT",
+                "firewall_open_ports": "开放端口数 <= 20 (允许: 22,80,443)"
             },
             "medium": {
                 "password_min_length": "minlen >= 8",
-                "password_max_age": "PASS_MAX_DAYS <= 90",
+                "password_max_age": "PASS_MAX_DAYS <= 90天",
                 "password_complexity": "已启用密码复杂度 (minclass >= 2)",
                 "password_history": "remember >= 10",
-                "account_lockout_threshold": "deny <= 5",
-                "account_lockout_duration": "unlock_time <= 600秒",
+                "account_lockout_threshold": "deny <= 5次",
+                "account_lockout_duration": "unlock_time <= 600秒 (10分钟)",
+                "account_unlock_time": "禁止自动解锁，需管理员手动解锁",
                 "ssh_root_login": "PermitRootLogin = no",
-                "file_permission_shadow": "000"
+                "ssh_password_auth": "PasswordAuthentication = no",
+                "ssh_x11_forwarding": "X11Forwarding = no",
+                "ssh_allow_users": "已配置AllowUsers或AllowGroups (白名单模式)",
+                "ssh_idle_timeout": "总超时 <= 900秒 (15分钟)",
+                "file_permission_passwd": "权限 = 644",
+                "file_permission_shadow": "权限 = 000 或 400",
+                "file_permission_group": "权限 = 644",
+                "file_permission_gshadow": "权限 = 000 或 400",
+                "file_permission_ssh_config": "权限 = 600",
+                "firewall_status": "防火墙已启用并运行",
+                "firewall_default_policy": "默认策略为 DROP 或 REJECT",
+                "firewall_open_ports": "开放端口数 <= 10 (仅限必需: 22,80,443)"
             },
             "high": {
                 "password_min_length": "minlen >= 12",
-                "password_max_age": "PASS_MAX_DAYS <= 30",
+                "password_max_age": "PASS_MAX_DAYS <= 30天",
                 "password_complexity": "已启用密码复杂度 (minclass >= 3)",
                 "password_history": "remember >= 24",
-                "account_lockout_threshold": "deny <= 3",
-                "account_lockout_duration": "unlock_time <= 300秒",
+                "account_lockout_threshold": "deny <= 3次",
+                "account_lockout_duration": "unlock_time <= 300秒 (5分钟)",
+                "account_unlock_time": "禁止自动解锁，需管理员手动解锁",
                 "ssh_root_login": "PermitRootLogin = no",
-                "file_permission_shadow": "000"
+                "ssh_password_auth": "PasswordAuthentication = no",
+                "ssh_x11_forwarding": "X11Forwarding = no",
+                "ssh_allow_users": "已配置AllowUsers (严格白名单模式)",
+                "ssh_idle_timeout": "总超时 <= 300秒 (5分钟)",
+                "file_permission_passwd": "权限 = 644",
+                "file_permission_shadow": "权限 = 000",
+                "file_permission_group": "权限 = 644",
+                "file_permission_gshadow": "权限 = 000",
+                "file_permission_ssh_config": "权限 = 600",
+                "firewall_status": "防火墙已启用并运行",
+                "firewall_default_policy": "默认策略为 DROP",
+                "firewall_open_ports": "开放端口数 <= 5 (高度限制: 仅22)"
             }
         }
         return strict_values.get(self.strictness, strict_values["medium"]).get(
-            rule_name, "符合安全基线"
+            rule_name, "符合安全基线要求"
         )
 
     def run(self):
@@ -306,7 +395,8 @@ class SecurityChecker:
         print("-" * 60)
         
         if not self.validate_rules():
-            print("错误: 检查脚本不完整，无法继续执行")
+            self._generate_report()
+            print("错误: 检查脚本不完整，报告已生成但检查未执行")
             sys.exit(1)
         
         rule_files = self.get_rule_files()
@@ -336,6 +426,8 @@ class SecurityChecker:
         print("-" * 60)
         print(f"检查完成! 总计: {self.results['summary']['total']}")
         print(f"通过: {self.results['summary']['passed']} | 失败: {self.results['summary']['failed']} | 错误: {self.results['summary']['error']}")
+        if self.results['summary']['missing'] > 0:
+            print(f"缺失脚本: {self.results['summary']['missing']}")
         print(f"报告已生成: {self.output}")
 
     def _update_summary(self):
@@ -374,8 +466,8 @@ class SecurityChecker:
         .container { max-width: 1200px; margin: 0 auto; }
         .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; border-radius: 10px; margin-bottom: 20px; }
         .header h1 { font-size: 24px; margin-bottom: 10px; }
-        .header .meta { display: flex; gap: 20px; opacity: 0.9; font-size: 14px; }
-        .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 20px; }
+        .header .meta { display: flex; flex-wrap: wrap; gap: 15px; opacity: 0.9; font-size: 14px; }
+        .summary { display: grid; grid-template-columns: repeat(5, 1fr); gap: 15px; margin-bottom: 20px; }
         .summary-card { background: white; padding: 20px; border-radius: 10px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
         .summary-card .value { font-size: 36px; font-weight: bold; margin-bottom: 5px; }
         .summary-card .label { font-size: 14px; color: #666; }
@@ -383,6 +475,11 @@ class SecurityChecker:
         .summary-card.passed .value { color: #10b981; }
         .summary-card.failed .value { color: #ef4444; }
         .summary-card.error .value { color: #f59e0b; }
+        .summary-card.missing .value { color: #8b5cf6; }
+        .missing-section { background: #ede9fe; border: 1px solid #c4b5fd; border-radius: 10px; padding: 15px; margin-bottom: 20px; }
+        .missing-section h3 { color: #5b21b6; font-size: 16px; margin-bottom: 10px; }
+        .missing-section ul { list-style-position: inside; color: #6d28d9; }
+        .missing-section li { padding: 5px 0; }
         .checks { background: white; border-radius: 10px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
         .checks h2 { font-size: 18px; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 2px solid #e5e7eb; }
         .category-section { margin-bottom: 25px; }
@@ -432,7 +529,13 @@ class SecurityChecker:
                 <div class="value">{error}</div>
                 <div class="label">! 错误</div>
             </div>
+            <div class="summary-card missing">
+                <div class="value">{missing}</div>
+                <div class="label">? 缺失脚本</div>
+            </div>
         </div>
+        
+        {missing_section}
         
         <div class="checks">
             <h2>📋 检查详情</h2>
@@ -441,6 +544,17 @@ class SecurityChecker:
     </div>
 </body>
 </html>"""
+        
+        missing_section = ""
+        if self.results["missing_scripts"]:
+            missing_items = "\n".join([f"            <li>{script}</li>" for script in self.results["missing_scripts"]])
+            missing_section = f"""
+        <div class="missing-section">
+            <h3>⚠️ 缺失的检查脚本 ({len(self.results['missing_scripts'])} 项)</h3>
+            <ul>
+{missing_items}
+            </ul>
+        </div>"""
         
         checks_by_category = {}
         for check in self.results["checks"]:
@@ -484,7 +598,7 @@ class SecurityChecker:
                             <th width="80">状态</th>
                             <th width="200">检查项</th>
                             <th>实际值</th>
-                            <th width="150">期望值</th>
+                            <th width="200">期望值</th>
                         </tr>
                     </thead>
                     <tbody>{table_rows}
@@ -500,6 +614,8 @@ class SecurityChecker:
             passed=self.results["summary"]["passed"],
             failed=self.results["summary"]["failed"],
             error=self.results["summary"]["error"],
+            missing=self.results["summary"]["missing"],
+            missing_section=missing_section,
             checks_content=checks_content
         )
         
